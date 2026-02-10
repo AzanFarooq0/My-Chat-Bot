@@ -1,0 +1,231 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>Universal AI Chat Interface</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+
+  <!-- Tailwind CDN -->
+  <script src="https://cdn.tailwindcss.com"></script>
+</head>
+
+<body class="bg-gray-100 h-screen overflow-hidden">
+
+<div class="flex h-full">
+
+  <!-- Sidebar -->
+  <aside class="w-64 bg-white border-r flex flex-col">
+    <div class="p-4 font-bold text-lg border-b">AI Chats</div>
+
+    <button onclick="newChat()" class="m-3 p-2 bg-blue-600 text-white rounded hover:bg-blue-700">
+      + New Chat
+    </button>
+
+    <div id="chatList" class="flex-1 overflow-y-auto px-2 space-y-1"></div>
+
+    <button onclick="openSettings()" class="m-3 p-2 bg-gray-200 rounded hover:bg-gray-300">
+      ⚙ Settings
+    </button>
+  </aside>
+
+  <!-- Main Chat -->
+  <main class="flex-1 flex flex-col">
+    <div id="messages" class="flex-1 overflow-y-auto p-6 space-y-4"></div>
+
+    <div class="border-t bg-white p-4 flex gap-2">
+      <input id="userInput" type="text"
+        placeholder="Ask anything..."
+        class="flex-1 border rounded px-4 py-2 focus:outline-none focus:ring"
+        onkeydown="if(event.key==='Enter') sendMessage()"
+      />
+      <button onclick="sendMessage()"
+        class="bg-blue-600 text-white px-4 py-2 rounded hover:bg-blue-700">
+        Send
+      </button>
+    </div>
+  </main>
+</div>
+
+<!-- Settings Modal -->
+<div id="settingsModal" class="fixed inset-0 bg-black bg-opacity-40 hidden items-center justify-center">
+  <div class="bg-white w-96 p-6 rounded shadow-lg space-y-4">
+    <h2 class="text-xl font-semibold">Settings</h2>
+
+    <div>
+      <label class="text-sm font-medium">OpenRouter API Key</label>
+      <input id="apiKeyInput" type="password"
+        class="w-full border rounded px-3 py-2 mt-1"
+        placeholder="sk-or-..."
+      />
+    </div>
+
+    <div>
+      <label class="text-sm font-medium">Model Name</label>
+      <input id="modelInput" type="text"
+        class="w-full border rounded px-3 py-2 mt-1"
+        placeholder="google/gemini-pro"
+      />
+    </div>
+
+    <div class="flex justify-end gap-2">
+      <button onclick="closeSettings()" class="px-4 py-2 bg-gray-200 rounded">
+        Cancel
+      </button>
+      <button onclick="saveSettings()" class="px-4 py-2 bg-blue-600 text-white rounded">
+        Save
+      </button>
+    </div>
+  </div>
+</div>
+
+<!-- Script at END -->
+<script>
+let chats = JSON.parse(localStorage.getItem("chats") || "[]");
+let currentChatId = localStorage.getItem("currentChatId");
+
+function saveState() {
+  localStorage.setItem("chats", JSON.stringify(chats));
+  localStorage.setItem("currentChatId", currentChatId);
+}
+
+function newChat() {
+  const id = Date.now().toString();
+  chats.unshift({ id, title: "New Chat", messages: [] });
+  currentChatId = id;
+  saveState();
+  render();
+}
+
+function render() {
+  renderChatList();
+  renderMessages();
+}
+
+function renderChatList() {
+  const list = document.getElementById("chatList");
+  list.innerHTML = "";
+
+  chats.forEach(chat => {
+    const btn = document.createElement("button");
+    btn.className = `w-full text-left px-3 py-2 rounded ${
+      chat.id === currentChatId ? "bg-blue-100" : "hover:bg-gray-100"
+    }`;
+    btn.textContent = chat.title;
+    btn.onclick = () => {
+      currentChatId = chat.id;
+      saveState();
+      render();
+    };
+    list.appendChild(btn);
+  });
+}
+
+function renderMessages() {
+  const box = document.getElementById("messages");
+  box.innerHTML = "";
+  const chat = chats.find(c => c.id === currentChatId);
+  if (!chat) return;
+
+  chat.messages.forEach(m => {
+    const div = document.createElement("div");
+    div.className = m.role === "user"
+      ? "text-right"
+      : "text-left";
+
+    div.innerHTML = `
+      <div class="inline-block max-w-xl px-4 py-2 rounded-lg ${
+        m.role === "user"
+        ? "bg-blue-600 text-white"
+        : "bg-gray-200 text-gray-900"
+      }">
+        ${m.content}
+      </div>
+    `;
+    box.appendChild(div);
+  });
+
+  box.scrollTop = box.scrollHeight;
+}
+
+async function sendMessage() {
+  const input = document.getElementById("userInput");
+  const text = input.value.trim();
+  if (!text) return;
+
+  const chat = chats.find(c => c.id === currentChatId);
+  if (!chat) return;
+
+  input.value = "";
+  chat.messages.push({ role: "user", content: text });
+
+  if (chat.messages.length === 1) {
+    chat.title = text.slice(0, 30);
+  }
+
+  render();
+  saveState();
+
+  const apiKey = localStorage.getItem("apiKey");
+  const model = localStorage.getItem("model") || "google/gemini-pro";
+
+  if (!apiKey) {
+    chat.messages.push({ role: "assistant", content: "⚠️ Set your API key in Settings." });
+    render();
+    return;
+  }
+
+  try {
+    const res = await fetch("https://openrouter.ai/api/v1/chat/completions", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "Authorization": "Bearer " + apiKey
+      },
+      body: JSON.stringify({
+        model,
+        messages: chat.messages
+      })
+    });
+
+    const data = await res.json();
+    const reply = data.choices?.[0]?.message?.content || "No response.";
+
+    chat.messages.push({ role: "assistant", content: reply });
+    saveState();
+    render();
+
+  } catch (err) {
+    chat.messages.push({ role: "assistant", content: "❌ Error connecting to API." });
+    render();
+  }
+}
+
+/* Settings */
+function openSettings() {
+  document.getElementById("settingsModal").classList.remove("hidden");
+  document.getElementById("settingsModal").classList.add("flex");
+
+  document.getElementById("apiKeyInput").value = localStorage.getItem("apiKey") || "";
+  document.getElementById("modelInput").value = localStorage.getItem("model") || "";
+}
+
+function closeSettings() {
+  document.getElementById("settingsModal").classList.add("hidden");
+}
+
+function saveSettings() {
+  localStorage.setItem("apiKey", document.getElementById("apiKeyInput").value.trim());
+  localStorage.setItem("model", document.getElementById("modelInput").value.trim());
+  closeSettings();
+}
+
+/* Init */
+if (!currentChatId || !chats.find(c => c.id === currentChatId)) {
+  newChat();
+} else {
+  render();
+}
+</script>
+
+</body>
+</html>
